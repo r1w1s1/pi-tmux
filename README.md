@@ -39,6 +39,12 @@ source-file -q ~/.config/tmux/pi-tmux.conf
 Run `tmux source-file ~/.tmux.conf`, then start Pi or use `/reload` in Pi.
 No server restart is needed. Load the extension only once.
 
+### Install with Pi
+
+Already using Pi? Copy the following prompt into your agent:
+
+> Install pi-tmux from https://github.com/r1w1s1/pi-tmux following the README instructions. Check compatibility, preserve my existing tmux configuration, ask whether I prefer monochrome or colored states, and verify the installation without restarting tmux or interrupting running sessions.
+
 ## Customization
 
 The supplied configuration shows `[pi: pane-index:state]` for each Pi pane,
@@ -51,13 +57,42 @@ To keep an existing status bar, append this expression to both
 `pi-tmux.conf`:
 
 ```tmux
-#{P:#{?#{&&:#{@pi_tmux_owner},#{@pi_tmux_state}}, [pi: #P:#{@pi_tmux_state}],}}
+#{P:#{?#{&&:#{@pi_tmux_owner},#{@pi_tmux_state}}, [pi: #P:#{?#{==:#{@pi_tmux_color},on},#[fg=#{s/^idle$/brightblack/;s/^working$/yellow/;s/^waiting$/blue/;s/^completed$/green/;s/^error$/red/:@pi_tmux_state}]#{@pi_tmux_state}#[fg=default],#{@pi_tmux_state}}],}}
 ```
 
 Each Pi pane adds its index and state; without Pi, the expression adds nothing.
 Keep your existing text and styling. Label text may be changed, but retain the
 option names. With status-bar plugins, edit their format settings or apply your
-formats afterward. Window names, colors, and keybindings are not changed.
+formats afterward. Window names, base styles, and keybindings are not changed.
+
+## Optional color
+
+Monochrome is the default. To color only the state word, add this to
+`~/.tmux.conf` and reload it:
+
+```tmux
+set -g @pi_tmux_color on
+```
+
+Use `off` to return to monochrome. An unset option, or any value other than
+`on`, also keeps the original unstyled state text. To switch immediately:
+
+```sh
+tmux set -g @pi_tmux_color on
+tmux set -g @pi_tmux_color off
+```
+
+No Pi reload is needed. Reloading `~/.tmux.conf` reapplies any value set there.
+Colors are gray (`brightblack`) for idle, yellow for working, blue for waiting,
+green for completed, and red for error; actual shades depend on the terminal
+palette. Prefixes, pane indexes, brackets, backgrounds, and current-window bold
+are unchanged. No extra processes or polling are used.
+
+The color branch restores the foreground with `#[fg=default]`, preserving bold
+and other attributes. For a custom format with an inline foreground before the
+Pi label, replace that reset in the expression with the original foreground
+(for example, `#[fg=cyan]`) to preserve the color of following text. A custom
+`status-format` must provide the appropriate window default.
 
 ## Agent states
 
