@@ -6,8 +6,8 @@ status bar, without polling, daemons, or additional dependencies.
 
 ```text
 Without Pi:  0:code  1:shell
-With Pi:     0:code [pi 0:working]  1:shell
-Two panes:   0:code [pi 0:working] [pi 1:waiting]  1:shell
+With Pi:     [pi: 0:working]  1:shell
+Two panes:   [pi: 0:working] [pi: 1:waiting]  1:shell
 After exit:  0:code  1:shell
 ```
 
@@ -28,7 +28,8 @@ cp -i pi-tmux.conf ~/.config/tmux/
 ```
 
 Back up `~/.tmux.conf`. The supplied configuration replaces both window formats
-with an index/name layout; for a customized bar, see below instead. Add this
+with compact Pi labels and an index/name fallback for windows without Pi;
+for a customized bar, see below instead. Add this
 line after existing window-format settings:
 
 ```tmux
@@ -40,12 +41,17 @@ No server restart is needed. Load the extension only once.
 
 ## Customization
 
+The supplied configuration shows `[pi: pane-index:state]` for each Pi pane,
+replacing the window index/name while Pi is present. The number is the pane
+index, not the window index. Windows without Pi retain their index/name, which
+also returns when Pi exits. The current window remains bold.
+
 To keep an existing status bar, append this expression to both
 `window-status-format` and `window-status-current-format` instead of sourcing
 `pi-tmux.conf`:
 
 ```tmux
-#{P:#{?#{&&:#{@pi_tmux_owner},#{@pi_tmux_state}}, [pi #P:#{@pi_tmux_state}],}}
+#{P:#{?#{&&:#{@pi_tmux_owner},#{@pi_tmux_state}}, [pi: #P:#{@pi_tmux_state}],}}
 ```
 
 Each Pi pane adds its index and state; without Pi, the expression adds nothing.
