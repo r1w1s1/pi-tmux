@@ -157,9 +157,27 @@ control the probe result; they do not reproduce kernel-level PID reuse.
 The other tests verify coalescing while a write is pending, no-op recovery,
 nonzero and rejected `exec` results without automatic retry loops, guarded
 writes/cleanup after ownership changes, and shutdown during a pending write.
+Six compaction cases check that an active response's success/error survives
+compaction cancellation, real compaction failures still report error, agent
+abort still settles idle, and manual compaction cancellation/failure keeps its
+existing behavior.
+
 The fake models the owner comparison but does not verify tmux's implementation
 of that comparison. Keep running the real-TUI suite as well. Reproducing the
 scheduler interleaving here does not establish how often it occurs in Pi.
+
+## Real auto-compaction cancellation
+
+```sh
+python3 tests/compaction.py
+```
+
+This reuses the real-TUI harness with a small compaction threshold and an extra
+fixture that cancels compaction. It verifies actual `session_compact_failed`
+events with `aborted=true` during a run, followed by `agent_settled` with
+`aborted=false` and a `completed` label. No summary request or external model
+is needed. It always prints a retained evidence directory; no user settings
+are changed.
 
 ## Known limitations
 
@@ -167,8 +185,9 @@ scheduler interleaving here does not establish how often it occurs in Pi.
   the third-party `pi-code`/`pi-automode` packages themselves.
 - The real-TUI suite covers blocking extension UI, not ordinary assistant
   questions or every built-in dialog. RPC/print modes, nesting/overlap, reload,
-  compaction, retries, errors, ownership contention, tmux failures, and remote
-  sessions are not covered by that suite.
+  general compaction/retry/error handling, ownership contention, tmux failures,
+  and remote sessions are not covered by that suite. The separate compaction
+  test covers automatic cancellation only.
 - Checks use controlled stable checkpoints, not an exhaustive trace of every
   intermediate write. Sub-poll-interval glitches and all possible concurrency
   interleavings are outside its guarantees. It does not simulate an hour-long

@@ -255,6 +255,31 @@ test("a pending write and shutdown cannot overwrite a replacement owner", async 
   }
 });
 
+for (const scenario of [
+  { name: "cancelled compaction preserves a successful active run", active: true, stopReason: "stop", aborted: true, expected: "completed" },
+  { name: "cancelled compaction preserves a failed active response", active: true, stopReason: "error", aborted: true, expected: "error" },
+  { name: "failed compaction marks an active run as failed", active: true, stopReason: "stop", aborted: false, expected: "error" },
+  { name: "an aborted agent still settles idle", active: true, stopReason: "stop", aborted: true, agentAborted: true, expected: "idle" },
+  { name: "cancelled manual compaction returns idle", active: false, aborted: true, expected: "idle" },
+  { name: "failed manual compaction returns error", active: false, aborted: false, expected: "error" },
+]) {
+  test(scenario.name, async (t) => {
+    const h = await setup(t);
+    if (scenario.active) {
+      await h.emit("agent_start");
+      h.emit("message_end", { message: { role: "assistant", stopReason: scenario.stopReason } });
+    }
+    await h.emit("session_before_compact");
+    assert.equal(h.state, "working");
+    await h.emit("session_compact_failed", { aborted: scenario.aborted });
+    if (scenario.active) {
+      assert.equal(h.state, "working", "compaction cancellation alone does not settle the agent");
+      await h.emit("agent_settled", { aborted: scenario.agentAborted ?? false });
+    }
+    assert.equal(h.state, scenario.expected);
+  });
+}
+
 test("shutdown waits for the pending write, clears ownership, and prevents later writes", async (t) => {
   const h = await setup(t);
   h.paused = true;

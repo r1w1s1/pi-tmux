@@ -126,8 +126,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact_failed", (event) => {
     compacting = false;
     const result: State = event.aborted ? "idle" : "error";
-    if (active) outcome = result;
-    else resting = result;
+    // Cancelling compaction does not cancel the agent or replace its response outcome.
+    if (active && !event.aborted) outcome = result;
+    else if (!active) resting = result;
     return publish();
   });
   pi.on("session_shutdown", async () => {

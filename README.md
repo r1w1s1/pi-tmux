@@ -142,13 +142,15 @@ Pi label, replace that reset in the expression with the original foreground
 
 | State | Meaning |
 | --- | --- |
-| `idle` | Pi has started, or the agent run was cancelled. |
+| `idle` | Pi has started, or an agent run/manual compaction was cancelled. |
 | `working` | The agent is running, retrying, continuing queued work, or compacting. |
 | `waiting` | A blocking extension UI prompt is waiting for interaction. |
 | `completed` | The agent run settled, or manual compaction succeeded. |
 | `error` | The settled response or compaction failed. |
 
 Completed/error labels remain until another transition or exit, not until focus.
+Cancelling compaction alone preserves an active agent's response outcome; only
+cancelling the agent itself makes that run settle to `idle`.
 Completed does not mean the work was independently verified.
 
 ## Limitations
@@ -173,9 +175,10 @@ the unused `~/.config/tmux/pi-tmux.conf`. No server restart is needed.
 Run `python3 tests/run.py` to exercise interactive prompt status transitions in
 an isolated Pi TUI and tmux server. The suite uses a deterministic local model
 stub, with no external LLM service or credentials. Run
-`node --test tests/publish.test.mjs` for deterministic publisher scheduling tests.
-See [tests/README.md](tests/README.md) for requirements, coverage, expected
-transitions, evidence, and limitations.
+`node --test tests/publish.test.mjs` for deterministic lifecycle tests and
+`python3 tests/compaction.py` for real auto-compaction cancellation.
+See [tests/README.md](tests/README.md) for coverage, execution requirements,
+and limitations.
 
 ## License and credits
 
