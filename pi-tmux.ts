@@ -49,15 +49,21 @@ export default function (pi: ExtensionAPI) {
   function publish(): Promise<void> {
     if (!enabled || stopped) return Promise.resolve();
     if (flight) return flight;
-    flight = (async () => {
-      // Coalesce overlapping best-effort prompt events; never queue token updates.
-      while (!stopped && desired() !== shown) {
-        const state = desired();
-        const result = await guarded(owner, `set-option -p -t ${pane} @pi_tmux_state ${state}`);
-        if (result === undefined) break;
-        shown = state;
+    // Assign flight before the worker runs, even when there is nothing to write.
+    flight = Promise.resolve().then(async () => {
+      try {
+        // Coalesce overlapping best-effort prompt events; never queue token updates.
+        while (!stopped && desired() !== shown) {
+          const state = desired();
+          const result = await guarded(owner, `set-option -p -t ${pane} @pi_tmux_state ${state}`);
+          if (result === undefined) break;
+          shown = state;
+        }
+      } finally {
+        // Release in the same microtask as the last check, without a completion gap.
+        flight = undefined;
       }
-    })().finally(() => { flight = undefined; });
+    });
     return flight;
   }
 

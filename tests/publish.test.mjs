@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { setImmediate as drainMicrotasks } from "node:timers/promises";
+import test from "node:test";
+import piTmux from "../pi-tmux.ts";
+
+// Only Pi's event registration and exec boundary are faked, never publish().
+async function setup(t) {
+  const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
+  process.env.TMUX = "/test/pi-tmux.sock,1,0";
+  process.env.TMUX_PANE = "%0";
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const handlers = new Map();
+  const h = {
+    owner: "", state: "", writes: [], calls: [], pending: [], paused: false, failure: undefined,
+    emit(type, event = {}) {
+      return handlers.get(type)(event, { mode: "tui", isIdle: () => true });
+    },
+    finish(request) {
+      const { args, resolve, reject, failure } = request;
+      if (failure === "throw") return reject(new Error("simulated exec rejection/timeout"));
+      if (failure === "nonzero") return resolve({ code: 1, stdout: "" });
+      const [condition, commands] = args.slice(-2);
+      // Model the atomic server-side owner comparison before any mutation.
+      if (condition === `#{==:#{@pi_tmux_owner},${h.owner}}`) {
+        if (commands.includes("set-option -pu")) {
+          h.owner = "";
+          h.state = "";
+        } else {
+          const match = commands.match(/^set-option -p -t %0 @pi_tmux_(owner|state) (\S+)$/);
+          assert.ok(match, `Unexpected tmux command: ${commands}`);
+          h[match[1]] = match[2];
+          if (match[1] === "state") h.writes.push(match[2]);
+        }
+      }
+      resolve({ code: 0, stdout: "" });
+    },
+  };
+  piTmux({
+    on(type, handler) { handlers.set(type, handler); },
+    exec(command, args, options) {
+      assert.equal(command, "tmux");
+      assert.deepEqual(args.slice(0, 2), ["-S", "/test/pi-tmux.sock"]);
+      assert.equal(options.timeout, 1000);
+      h.calls.push(args);
+      if (args[2] === "show-options") return Promise.resolve({ code: 0, stdout: h.owner });
+      assert.deepEqual(args.slice(2, 6), ["if-shell", "-F", "-t", "%0"]);
+      const { promise, resolve, reject } = Promise.withResolvers();
+      const request = { args, resolve, reject, failure: h.failure };
+      h.failure = undefined;
+      if (h.paused) h.pending.push(request);
+      else h.finish(request);
+      return promise;
+    },
+  });
+  await h.emit("session_start");
+  assert.equal(h.state, "idle");
+  assert.match(h.owner, new RegExp(`^${process.pid}:[0-9a-f-]+$`));
+  h.writes.length = 0;
+  h.calls.length = 0;
+  return h;
+}
+
+test("publishes an update arriving at the worker completion boundary", async (t) => {
+  const h = await setup(t);
+  h.paused = true;
+  const working = h.emit("agent_start");
+  await drainMicrotasks();
+  assert.equal(h.pending.length, 1);
+  h.paused = false;
+  h.finish(h.pending.shift());
+  let waiting;
+  // exec resolves -> tmux() resumes -> the publishing worker resumes.
+  // With the old code this event precedes its separate .finally() cleanup.
+  queueMicrotask(() => queueMicrotask(() => {
+    waiting = h.emit("ui_prompt_start");
+  }));
+  await drainMicrotasks();
+  await Promise.all([working, waiting]);
+  assert.equal(h.state, "waiting", "the last event must publish without another event rescuing it");
+  assert.deepEqual(h.writes, ["working", "waiting"]);
+});
+
+test("coalesces events during a pending write into the latest state", async (t) => {
+  const h = await setup(t);
+  h.paused = true;
+  const working = h.emit("agent_start");
+  await drainMicrotasks();
+  for (const type of ["ui_prompt_start", "ui_prompt_end", "ui_prompt_start"]) {
+    assert.equal(h.emit(type), working, "pending events must share one publisher");
+  }
+  assert.equal(h.pending.length, 1);
+  assert.equal(h.calls.length, 1, "do not enqueue a tmux call per event");
+  h.paused = false;
+  h.finish(h.pending.shift());
+  await working;
+  assert.deepEqual(h.writes, ["working", "waiting"]);
+  await h.emit("ui_prompt_end");
+  assert.equal(h.state, "working");
+});
+
+test("a no-op publication does not leave flight stuck", async (t) => {
+  const h = await setup(t);
+  await h.emit("ui_prompt_end");
+  assert.equal(h.calls.length, 0);
+  await h.emit("agent_start");
+  assert.deepEqual(h.writes, ["working"]);
+});
+
+for (const failure of ["nonzero", "throw"]) {
+  test(`exec ${failure} stops the worker without spinning and permits a later event`, async (t) => {
+    const h = await setup(t);
+    h.failure = failure;
+    await h.emit("agent_start");
+    assert.equal(h.state, "idle");
+    assert.equal(h.calls.length, 1, "failure must not cause automatic retries");
+    assert.deepEqual(h.writes, []);
+    await h.emit("ui_prompt_start");
+    assert.equal(h.state, "waiting");
+    assert.equal(h.calls.length, 2, "a later event must be able to publish again");
+  });
+}
+
+test("a pending write and shutdown cannot overwrite a replacement owner", async (t) => {
+  const h = await setup(t);
+  const original = h.owner;
+  h.paused = true;
+  const working = h.emit("agent_start");
+  await drainMicrotasks();
+  h.owner = "replacement-owner";
+  h.state = "replacement-state";
+  h.paused = false;
+  h.finish(h.pending.shift());
+  await working;
+  await h.emit("session_shutdown");
+  assert.equal(h.owner, "replacement-owner");
+  assert.equal(h.state, "replacement-state");
+  assert.deepEqual(h.writes, []);
+  assert.equal(h.calls.length, 2);
+  for (const call of h.calls) {
+    assert.equal(call[6], `#{==:#{@pi_tmux_owner},${original}}`);
+  }
+});
+
+test("shutdown waits for the pending write, clears ownership, and prevents later writes", async (t) => {
+  const h = await setup(t);
+  h.paused = true;
+  const working = h.emit("agent_start");
+  await drainMicrotasks();
+  const shutdown = h.emit("session_shutdown");
+  h.emit("ui_prompt_start");
+  h.paused = false;
+  h.finish(h.pending.shift());
+  await Promise.all([working, shutdown]);
+  assert.deepEqual(h.writes, ["working"], "do not publish another state after shutdown starts");
+  assert.equal(h.owner, "");
+  assert.equal(h.state, "");
+  const calls = h.calls.length;
+  await h.emit("agent_start");
+  assert.equal(h.calls.length, calls);
+});

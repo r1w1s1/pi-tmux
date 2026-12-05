@@ -114,14 +114,40 @@ A timeout reports the case, expected checkpoint, and last pane state. Inspect
 its screen capture for extension loading errors or unexpected dialogs. Files
 live outside the repository; remove retained evidence when no longer needed.
 
+## Publish scheduling regression tests
+
+Run the focused tests with Node.js 22.19+ (the minimum required by Pi 1.8.0):
+
+```sh
+node --test tests/publish.test.mjs
+```
+
+These seven tests import `pi-tmux.ts` directly using Node's built-in TypeScript
+support. No transpiler, installed npm package, real tmux server, model, or Pi
+process is needed. Only Pi's event registration and `exec` boundary are faked;
+the production publisher is not copied or rewritten.
+
+The race test resolves a controlled `exec` promise and schedules an event at
+the worker-completion boundary using microtasks. It asserts that `waiting` is
+published without a subsequent event rescuing it. The original implementation
+fails deterministically, leaving `working`. `setImmediate` only drains the
+microtask queue; no elapsed-time sleeps or probabilistic stress loop are used.
+
+The remaining tests verify coalescing while a write is pending, no-op recovery,
+nonzero and rejected `exec` results without automatic retry loops, guarded
+writes/cleanup after ownership changes, and shutdown during a pending write.
+The fake models the owner comparison but does not verify tmux's implementation
+of that comparison. Keep running the real-TUI suite as well. Reproducing the
+scheduler interleaving here does not establish how often it occurs in Pi.
+
 ## Known limitations
 
 - This reproduces the same core UI lifecycle as the Herdr report, not Herdr or
   the third-party `pi-code`/`pi-automode` packages themselves.
-- It covers blocking extension UI, not ordinary assistant questions or every
-  built-in dialog. RPC/print modes, nesting/overlap, reload, compaction, retries,
-  errors, ownership contention, tmux failures, and remote sessions are not
-  covered by this suite.
+- The real-TUI suite covers blocking extension UI, not ordinary assistant
+  questions or every built-in dialog. RPC/print modes, nesting/overlap, reload,
+  compaction, retries, errors, ownership contention, tmux failures, and remote
+  sessions are not covered by that suite.
 - Checks use controlled stable checkpoints, not an exhaustive trace of every
   intermediate write. Sub-poll-interval glitches and all possible concurrency
   interleavings are outside its guarantees. It does not simulate an hour-long

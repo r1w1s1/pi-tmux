@@ -128,8 +128,10 @@ the unused `~/.config/tmux/pi-tmux.conf`. No server restart is needed.
 
 Run `python3 tests/run.py` to exercise interactive prompt status transitions in
 an isolated Pi TUI and tmux server. The suite uses a deterministic local model
-stub, with no external LLM service or credentials. See [tests/README.md](tests/README.md)
-for requirements, coverage, expected transitions, evidence, and limitations.
+stub, with no external LLM service or credentials. Run
+`node --test tests/publish.test.mjs` for deterministic publisher scheduling tests.
+See [tests/README.md](tests/README.md) for requirements, coverage, expected
+transitions, evidence, and limitations.
 
 ## License and credits
 
