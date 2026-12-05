@@ -179,6 +179,33 @@ events with `aborted=true` during a run, followed by `agent_settled` with
 is needed. It always prints a retained evidence directory; no user settings
 are changed.
 
+## Optional performance measurement (Linux)
+
+```sh
+python3 tests/benchmark.py
+```
+
+This uses the same local stub and real Pi/tmux processes, with three paired
+runs with/without the production extension and alternating order. Each run
+samples two seconds of idle, working (waiting on the local model), waiting for
+user input, and completed states, and performs ten question/answer cycles.
+It retains raw results and a summary in a printed temporary directory.
+
+- CPU is from `/proc` ticks, as percent of one core. RSS is the Pi process's
+  resident memory, not the extension's retained heap. Summaries use medians
+  across three runs. Short samples and JIT/allocator behavior are noisy;
+  small CPU/RSS differences are not reliable isolated extension costs.
+- Workload CPU includes the held phases and ten cycles, excluding startup and
+  shutdown. Child CPU comes from Pi's waited-for children and is tick-quantized.
+- Both modes have the same event observer. The enabled mode also times the
+  real `pi.exec` boundary. Counts cover integration tmux clients only: four at
+  startup, four per question cycle, one for cleanup, and none during stable
+  observation windows. Observer overhead is included in the measurements.
+- Publication latency is event notification to successful tmux client return,
+  an upper bound on the pane-option update, not status-bar repaint latency.
+  Startup is excluded; p95 uses nearest rank. Client duration includes process
+  startup and IPC. These are measurements, not performance pass/fail limits.
+
 ## Known limitations
 
 - This reproduces the same core UI lifecycle as the Herdr report, not Herdr or

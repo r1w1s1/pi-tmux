@@ -178,7 +178,7 @@ stub, with no external LLM service or credentials. Run
 `node --test tests/publish.test.mjs` for deterministic lifecycle tests and
 `python3 tests/compaction.py` for real auto-compaction cancellation.
 See [tests/README.md](tests/README.md) for coverage, execution requirements,
-and limitations.
+limitations, and the optional CPU/memory/publication benchmark.
 
 ## License and credits
 
