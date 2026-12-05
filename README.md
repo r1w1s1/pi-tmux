@@ -124,6 +124,13 @@ formats. Remove `~/.pi/agent/extensions/pi-tmux.ts`, then `/reload` affected Pi
 instances or exit them normally to clean up. Reload `~/.tmux.conf` and remove
 the unused `~/.config/tmux/pi-tmux.conf`. No server restart is needed.
 
+## Regression tests
+
+Run `python3 tests/run.py` to exercise interactive prompt status transitions in
+an isolated Pi TUI and tmux server. The suite uses a deterministic local model
+stub, with no external LLM service or credentials. See [tests/README.md](tests/README.md)
+for requirements, coverage, expected transitions, evidence, and limitations.
+
 ## License and credits
 
 [MIT](LICENSE). Original implementation; no third-party extension code is vendored.
