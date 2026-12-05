@@ -3,8 +3,8 @@ import { setImmediate as drainMicrotasks } from "node:timers/promises";
 import test from "node:test";
 import piTmux from "../pi-tmux.ts";
 
-// Only Pi's event registration and exec boundary are faked, never publish().
-async function setup(t) {
+// The production extension is imported unchanged; only external boundaries are faked.
+async function setup(t, { owner = "", state = "", start = true } = {}) {
   const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
   process.env.TMUX = "/test/pi-tmux.sock,1,0";
   process.env.TMUX_PANE = "%0";
@@ -17,7 +17,7 @@ async function setup(t) {
 
   const handlers = new Map();
   const h = {
-    owner: "", state: "", writes: [], calls: [], pending: [], paused: false, failure: undefined,
+    owner, state, writes: [], calls: [], pending: [], paused: false, failure: undefined,
     emit(type, event = {}) {
       return handlers.get(type)(event, { mode: "tui", isIdle: () => true });
     },
@@ -58,12 +58,54 @@ async function setup(t) {
       return promise;
     },
   });
-  await h.emit("session_start");
-  assert.equal(h.state, "idle");
-  assert.match(h.owner, new RegExp(`^${process.pid}:[0-9a-f-]+$`));
-  h.writes.length = 0;
-  h.calls.length = 0;
+  if (start) {
+    await h.emit("session_start");
+    assert.equal(h.state, "idle");
+    assert.match(h.owner, new RegExp(`^${process.pid}:[0-9a-f-]+$`));
+    h.writes.length = 0;
+    h.calls.length = 0;
+  }
   return h;
+}
+
+for (const outcome of ["ESRCH", "live", "EPERM"]) {
+  test(`startup ${outcome === "ESRCH" ? "reclaims" : "preserves"} an existing owner: ${outcome}`, async (t) => {
+    const previous = `${process.pid}:00000000-0000-0000-0000-000000000000`;
+    const h = await setup(t, { owner: previous, state: "working", start: false });
+    // No real signal/probe is sent, and no PID is assumed to be nonexistent.
+    // Node restores the mock automatically when this test finishes.
+    const probe = t.mock.method(process, "kill", () => {
+      if (outcome !== "live") throw Object.assign(new Error(outcome), { code: outcome });
+      return true;
+    });
+    await h.emit("session_start");
+    assert.equal(probe.mock.callCount(), 1);
+    assert.deepEqual(probe.mock.calls[0].arguments, [process.pid, 0]);
+
+    if (outcome === "ESRCH") {
+      assert.notEqual(h.owner, previous);
+      assert.match(h.owner, new RegExp(`^${process.pid}:[0-9a-f-]+$`));
+      assert.equal(h.state, "idle");
+      assert.deepEqual(h.writes, ["idle"]);
+      assert.equal(h.calls.length, 4, "read, guarded claim, readback, initial state");
+      assert.equal(h.calls[1][6], `#{==:#{@pi_tmux_owner},${previous}}`);
+      assert.equal(h.calls[3][6], `#{==:#{@pi_tmux_owner},${h.owner}}`);
+      await h.emit("agent_start");
+      assert.equal(h.state, "working", "the reclaimed instance must be enabled");
+      await h.emit("session_shutdown");
+      assert.equal(h.owner, "");
+      assert.equal(h.state, "");
+    } else {
+      await h.emit("agent_start");
+      await h.emit("ui_prompt_start");
+      await h.emit("session_shutdown");
+      assert.equal(h.owner, previous);
+      assert.equal(h.state, "working");
+      assert.deepEqual(h.writes, []);
+      assert.equal(h.calls.length, 1, "a refused instance must not claim, publish, or clean up");
+      assert.equal(h.calls[0][2], "show-options");
+    }
+  });
 }
 
 test("publishes an update arriving at the worker completion boundary", async (t) => {

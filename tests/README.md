@@ -114,7 +114,7 @@ A timeout reports the case, expected checkpoint, and last pane state. Inspect
 its screen capture for extension loading errors or unexpected dialogs. Files
 live outside the repository; remove retained evidence when no longer needed.
 
-## Publish scheduling regression tests
+## Focused publisher and ownership regression tests
 
 Run the focused tests with Node.js 22.19+ (the minimum required by Pi 1.8.0):
 
@@ -122,10 +122,11 @@ Run the focused tests with Node.js 22.19+ (the minimum required by Pi 1.8.0):
 node --test tests/publish.test.mjs
 ```
 
-These seven tests import `pi-tmux.ts` directly using Node's built-in TypeScript
+These ten tests import `pi-tmux.ts` directly using Node's built-in TypeScript
 support. No transpiler, installed npm package, real tmux server, model, or Pi
-process is needed. Only Pi's event registration and `exec` boundary are faked;
-the production publisher is not copied or rewritten.
+process is needed. Pi's event registration and `exec` boundary are faked;
+startup ownership tests also stub `process.kill`. The production implementation
+is not copied or rewritten.
 
 The race test resolves a controlled `exec` promise and schedules an event at
 the worker-completion boundary using microtasks. It asserts that `waiting` is
@@ -133,7 +134,17 @@ published without a subsequent event rescuing it. The original implementation
 fails deterministically, leaving `working`. `setImmediate` only drains the
 microtask queue; no elapsed-time sleeps or probabilistic stress loop are used.
 
-The remaining tests verify coalescing while a write is pending, no-op recovery,
+Three startup ownership cases seed an existing owner and state before emitting
+`session_start`. Node's built-in test mocks make `process.kill(pid, 0)` return
+success (live owner), throw `ESRCH`, or throw `EPERM`, and restore the method
+after each test. No real signal/probe is sent and no PID is assumed absent.
+
+- `ESRCH`: reclaim through the previous-owner guard, verify the claim by
+  readback, publish `idle`, then allow normal work and shutdown cleanup.
+- Live owner or `EPERM`: preserve both pane options; subsequent work, prompt,
+  and shutdown events must neither publish nor clear another instance's state.
+
+The other tests verify coalescing while a write is pending, no-op recovery,
 nonzero and rejected `exec` results without automatic retry loops, guarded
 writes/cleanup after ownership changes, and shutdown during a pending write.
 The fake models the owner comparison but does not verify tmux's implementation
