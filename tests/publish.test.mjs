@@ -48,11 +48,15 @@ async function setup(t, { owner = "", state = "", start = true } = {}) {
       assert.deepEqual(args.slice(0, 2), ["-S", "/test/pi-tmux.sock"]);
       assert.equal(options.timeout, 1000);
       h.calls.push(args);
-      if (args[2] === "show-options") return Promise.resolve({ code: 0, stdout: h.owner });
+      const failure = h.failure;
+      h.failure = undefined;
+      if (args[2] === "show-options") {
+        if (failure === "throw") return Promise.reject(new Error("simulated read failure"));
+        return Promise.resolve({ code: failure === "nonzero" ? 1 : 0, stdout: h.owner });
+      }
       assert.deepEqual(args.slice(2, 6), ["if-shell", "-F", "-t", "%0"]);
       const { promise, resolve, reject } = Promise.withResolvers();
-      const request = { args, resolve, reject, failure: h.failure };
-      h.failure = undefined;
+      const request = { args, resolve, reject, failure };
       if (h.paused) h.pending.push(request);
       else h.finish(request);
       return promise;
@@ -105,6 +109,68 @@ for (const outcome of ["ESRCH", "live", "EPERM"]) {
       assert.equal(h.calls.length, 1, "a refused instance must not claim, publish, or clean up");
       assert.equal(h.calls[0][2], "show-options");
     }
+  });
+}
+
+async function assertUnclaimed(h, owner, state, calls) {
+  await h.emit("agent_start");
+  await h.emit("ui_prompt_start");
+  await h.emit("session_shutdown");
+  assert.equal(h.owner, owner);
+  assert.equal(h.state, state);
+  assert.deepEqual(h.writes, []);
+  assert.equal(h.calls.length, calls, "the instance must remain disabled, including during shutdown");
+}
+
+for (const owner of ["lixo", "123:XYZ"]) {
+  test(`startup preserves malformed owner ${JSON.stringify(owner)} without probing its PID`, async (t) => {
+    const h = await setup(t, { owner, state: "working", start: false });
+    const probe = t.mock.method(process, "kill", () => {
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    });
+    await h.emit("session_start");
+    assert.equal(probe.mock.callCount(), 0);
+    await assertUnclaimed(h, owner, "working", 1);
+  });
+}
+
+for (const failure of ["nonzero", "throw"]) {
+  test(`startup leaves options untouched when show-options fails: ${failure}`, async (t) => {
+    const owner = `${process.pid}:00000000-0000-0000-0000-000000000000`;
+    const h = await setup(t, { owner, state: "working", start: false });
+    const probe = t.mock.method(process, "kill", () => {
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    });
+    h.failure = failure;
+    await h.emit("session_start");
+    assert.equal(probe.mock.callCount(), 0);
+    await assertUnclaimed(h, owner, "working", 1);
+  });
+}
+
+for (const when of ["before", "after"]) {
+  test(`startup stays disabled when another owner wins ${when} the claim comparison`, async (t) => {
+    const h = await setup(t, { start: false });
+    h.paused = true;
+    const startup = h.emit("session_start");
+    await drainMicrotasks();
+    assert.equal(h.pending.length, 1);
+    assert.equal(h.pending[0].args[6], "#{==:#{@pi_tmux_owner},}");
+    assert.match(h.pending[0].args[7], /^set-option -p -t %0 @pi_tmux_owner /);
+    const replacement = `${process.pid}:00000000-0000-0000-0000-000000000000`;
+    if (when === "before") h.owner = replacement;
+    h.paused = false;
+    h.finish(h.pending.shift());
+    if (when === "after") {
+      assert.match(h.owner, new RegExp(`^${process.pid}:[0-9a-f-]+$`));
+      assert.notEqual(h.owner, replacement, "the claim must succeed before it is superseded");
+      // Change ownership synchronously, before startup can resume and read it back.
+      h.owner = replacement;
+    }
+    h.state = "replacement-state";
+    await startup;
+    assert.equal(h.calls[2][2], "show-options", "startup must read back the claim");
+    await assertUnclaimed(h, replacement, "replacement-state", 3);
   });
 }
 

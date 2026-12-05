@@ -122,7 +122,7 @@ Run the focused tests with Node.js 22.19+ (the minimum required by Pi 1.8.0):
 node --test tests/publish.test.mjs
 ```
 
-These ten tests import `pi-tmux.ts` directly using Node's built-in TypeScript
+These tests import `pi-tmux.ts` directly using Node's built-in TypeScript
 support. No transpiler, installed npm package, real tmux server, model, or Pi
 process is needed. Pi's event registration and `exec` boundary are faked;
 startup ownership tests also stub `process.kill`. The production implementation
@@ -134,15 +134,25 @@ published without a subsequent event rescuing it. The original implementation
 fails deterministically, leaving `working`. `setImmediate` only drains the
 microtask queue; no elapsed-time sleeps or probabilistic stress loop are used.
 
-Three startup ownership cases seed an existing owner and state before emitting
-`session_start`. Node's built-in test mocks make `process.kill(pid, 0)` return
-success (live owner), throw `ESRCH`, or throw `EPERM`, and restore the method
-after each test. No real signal/probe is sent and no PID is assumed absent.
+Startup ownership cases seed pane options before emitting `session_start`.
+Node's built-in test mocks make `process.kill(pid, 0)` return success (live
+owner), throw `ESRCH`, or throw `EPERM`, and restore the method after each test.
+No real signal/probe is sent and no PID is assumed absent.
 
 - `ESRCH`: reclaim through the previous-owner guard, verify the claim by
   readback, publish `idle`, then allow normal work and shutdown cleanup.
 - Live owner or `EPERM`: preserve both pane options; subsequent work, prompt,
   and shutdown events must neither publish nor clear another instance's state.
+- Malformed owner (`lixo` or `123:XYZ`): do not probe a PID or change pane options.
+- Initial `show-options` failure (nonzero exit or rejected promise): do not
+  probe a PID, claim ownership, publish, or clear pane options.
+- Claim contention: pause the claim and change the owner either before its
+  atomic comparison or after a successful claim but before readback. Both
+  cases must leave the losing instance disabled, including during shutdown.
+
+The live-owner behavior also describes PID reuse: a successful probe cannot
+identify whether the PID still belongs to the original process. These tests
+control the probe result; they do not reproduce kernel-level PID reuse.
 
 The other tests verify coalescing while a write is pending, no-op recovery,
 nonzero and rejected `exec` results without automatic retry loops, guarded
