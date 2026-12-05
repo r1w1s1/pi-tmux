@@ -45,6 +45,50 @@ Already using Pi? Copy the following prompt into your agent:
 
 > Install pi-tmux from https://github.com/r1w1s1/pi-tmux following the README instructions. Check compatibility, preserve my existing tmux configuration, ask whether I prefer monochrome or colored states, and verify the installation without restarting tmux or interrupting running sessions.
 
+### NixOS installation
+
+Keep a checkout at `/etc/nixos/pi-tmux` and merge this into your existing
+`configuration.nix`. Replace `alice` with your existing username; keep your
+current compatible Pi package if it is already configured:
+
+```nix
+{ pkgs, ... }:
+let
+  piTmux = pkgs.callPackage ./pi-tmux/package.nix { };
+in
+{
+  environment.systemPackages = [ pkgs.pi-coding-agent ];
+  environment.etc."pi-tmux".source = "${piTmux}/share/pi-tmux";
+
+  systemd.user.tmpfiles.users.alice.rules = [
+    "L %h/.pi/agent/extensions/pi-tmux.ts - - - - /etc/pi-tmux/pi-tmux.ts"
+  ];
+
+  programs.tmux = {
+    enable = true;
+    extraConfig = "source-file /etc/pi-tmux/pi-tmux.conf";
+  };
+}
+```
+
+The package installs only the extension, tmux configuration, and license; it
+adds no runtime dependencies. No flake or Home Manager is needed. Rules run
+when the systemd user manager starts and during NixOS user activation;
+`nixos-rebuild switch` also runs user activation for existing user managers.
+To apply the rules immediately in an existing login session if needed, run
+`systemd-tmpfiles --user --create` without sudo; no logout is required. Then
+start Pi or use `/reload` to load the symlinked extension.
+
+The `L` rule preserves existing files and links. If you installed manually,
+back up and move only the old extension out of Pi's extension directory first;
+do not load it twice. The stable `/etc/pi-tmux` link follows system upgrades.
+This example assumes Pi's default `~/.pi/agent` directory.
+
+For a running tmux server, use `tmux source-file /etc/pi-tmux/pi-tmux.conf`.
+Your `~/.tmux.conf` is not changed, but its settings may override the system
+formats; add that same source line at its end if needed. The packaged formats
+replace window labels as described above; see Customization to retain yours.
+
 ## Customization
 
 The supplied configuration shows `[pi: pane-index:state]` for each Pi pane,
