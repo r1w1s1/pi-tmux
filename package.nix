@@ -2,7 +2,7 @@
 
 stdenvNoCC.mkDerivation {
   pname = "pi-tmux";
-  version = "0-unstable";
+  version = "0.1.0";
 
   dontUnpack = true;
 
